@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -16,6 +17,25 @@ from event_engine import EventEngine
 from gsi_server import GsiServerConfig, create_app
 
 JSONDict = Dict[str, Any]
+CHAT_IDS_PATH = Path(__file__).with_name("chat_ids.json")
+
+
+def load_chat_ids() -> set[int]:
+    if not CHAT_IDS_PATH.exists():
+        return set()
+    try:
+        data = json.loads(CHAT_IDS_PATH.read_text(encoding="utf-8"))
+        return {int(x) for x in data}
+    except Exception as e:
+        print(f"CHAT_IDS_LOAD_FAIL: {e}")
+        return set()
+
+
+def save_chat_ids(ids: set[int]) -> None:
+    try:
+        CHAT_IDS_PATH.write_text(json.dumps(sorted(ids)), encoding="utf-8")
+    except Exception as e:
+        print(f"CHAT_IDS_SAVE_FAIL: {e}")
 
 
 async def main():
@@ -23,7 +43,7 @@ async def main():
     load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
 
     bot_token = os.environ["TELEGRAM_BOT_TOKEN"]
-    chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
+    chat_ids = load_chat_ids()
 
     gsi_host = os.getenv("GSI_HOST", "127.0.0.1")
     gsi_port = int(os.getenv("GSI_PORT", "3002"))
@@ -50,13 +70,17 @@ async def main():
 
     @dp.message(Command("start"))
     async def on_start(msg: Message):
+        if msg.chat.id not in chat_ids:
+            chat_ids.add(msg.chat.id)
+            save_chat_ids(chat_ids)
         await msg.answer("✅ Бот запущен. Жду события из Dota 2 GSI.")
 
     async def _safe_send(text: str, *, tag: str) -> None:
-        try:
-            await bot.send_message(chat_id, text)
-        except Exception as e:
-            print(f"TG_SEND_FAIL [{tag}]: {e} | text={text!r}")
+        for cid in list(chat_ids):
+            try:
+                await bot.send_message(cid, text)
+            except Exception as e:
+                print(f"TG_SEND_FAIL [{tag}] cid={cid}: {e} | text={text!r}")
 
     async def consume():
         while True:
